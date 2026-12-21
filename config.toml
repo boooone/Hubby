@@ -1,0 +1,32 @@
+# lightd config — one list of lights, whatever radio they use.
+
+listen = "0.0.0.0:3000"
+
+[mqtt]
+host = "localhost"      # Mosquitto on the Pi
+port = 1883
+base_topic = "zigbee2mqtt"
+
+# Zigbee lights: `topic` is the device's friendly name in Zigbee2MQTT.
+[[lights]]
+id = "lamp"
+name = "Lamp"
+kind = "zigbee"
+topic = "lamp"
+color = false        # true for White and Color Ambiance bulbs
+color_temp = true    # true for White Ambiance and color bulbs
+
+# WLED controllers: `host` is the controller's IP or hostname.
+[[lights]]
+id = "strip1"
+name = "Strip 1"
+kind = "wled"
+host = "192.168.1.50"
+color = true
+
+[[lights]]
+id = "strip2"
+name = "Strip 2"
+kind = "wled"
+host = "192.168.1.51"
+color = true

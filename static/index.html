@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#111214">
+<title>Lights</title>
+<style>
+  :root { --bg:#111214; --card:#1b1d21; --line:#2a2d33; --text:#eceef1; --dim:#8b9099; --on:#ffc56b; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:16px/1.4 system-ui, -apple-system, sans-serif;
+         padding: max(16px, env(safe-area-inset-top)) 16px 32px; }
+  header { display:flex; align-items:center; justify-content:space-between; max-width:640px; margin:0 auto 16px; }
+  h1 { font-size:22px; margin:0; }
+  .status { font-size:13px; color:var(--dim); }
+  .status.bad { color:#ff7a7a; }
+  .all { display:flex; gap:8px; max-width:640px; margin:0 auto 16px; }
+  .all button { flex:1; padding:12px; border-radius:12px; border:1px solid var(--line); background:var(--card);
+                color:var(--text); font-size:15px; }
+  main { display:grid; gap:12px; max-width:640px; margin:0 auto; }
+  .light { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px 16px; }
+  .light.offline { opacity:.45; }
+  .row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+  .name { font-weight:600; }
+  .kind { font-size:12px; color:var(--dim); margin-left:6px; }
+  .swatch { width:14px; height:14px; border-radius:50%; display:inline-block; vertical-align:-2px; margin-right:8px;
+            background:#333; box-shadow:0 0 0 1px var(--line); }
+  .toggle { position:relative; width:52px; height:30px; flex:none; }
+  .toggle input { opacity:0; width:0; height:0; }
+  .toggle span { position:absolute; inset:0; background:#3a3d44; border-radius:30px; transition:.15s; }
+  .toggle span::before { content:""; position:absolute; width:24px; height:24px; left:3px; top:3px; background:#fff;
+                         border-radius:50%; transition:.15s; }
+  .toggle input:checked + span { background:var(--on); }
+  .toggle input:checked + span::before { transform:translateX(22px); }
+  label.ctl { display:flex; align-items:center; gap:10px; margin-top:12px; font-size:13px; color:var(--dim); }
+  label.ctl span { width:46px; }
+  input[type=range] { flex:1; accent-color:var(--on); height:28px; }
+  input.warmth { accent-color:#ffb347; }
+  input[type=color] { width:44px; height:30px; border:none; background:none; padding:0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Lights</h1>
+  <div id="status" class="status">connecting…</div>
+</header>
+<div class="all">
+  <button data-all="on">All on</button>
+  <button data-all="off">All off</button>
+</div>
+<main id="lights"></main>
+
+<script>
+const lights = new Map();            // id -> view from server
+const els = new Map();               // id -> card elements
+const dragging = new Set();          // "id:field" currently being moved by the user
+const $list = document.getElementById('lights');
+const $status = document.getElementById('status');
+
+function send(id, cmd) {
+  const url = id ? `/api/lights/${encodeURIComponent(id)}` : '/api/all';
+  return fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(cmd) })
+    .then(r => { if (!r.ok) r.text().then(t => flash(t || r.statusText)); })
+    .catch(e => flash(e.message));
+}
+
+// Limit slider traffic to ~10 messages/sec per light, always sending the final value.
+const pending = new Map();
+function throttled(id, cmd) {
+  const p = pending.get(id);
+  if (p) { Object.assign(p.cmd, cmd); return; }
+  const entry = { cmd: { ...cmd } };
+  pending.set(id, entry);
+  send(id, entry.cmd);
+  setTimeout(() => { pending.delete(id); }, 100);
+}
+
+function flash(msg) {
+  $status.textContent = msg; $status.classList.add('bad');
+  setTimeout(() => setStatus(), 3000);
+}
+let connected = false;
+function setStatus() {
+  $status.textContent = connected ? 'live' : 'reconnecting…';
+  $status.classList.toggle('bad', !connected);
+}
+
+function card(l) {
+  const el = document.createElement('section');
+  el.className = 'light';
+  el.innerHTML = `
+    <div class="row">
+      <div><i class="swatch"></i><span class="name"></span><span class="kind"></span></div>
+      <label class="toggle"><input type="checkbox"><span></span></label>
+    </div>
+    <label class="ctl"><span>Bright</span><input class="bri" type="range" min="1" max="255"></label>
+    ${l.supports_color_temp ? `<label class="ctl"><span>Warmth</span><input class="warmth" type="range" min="153" max="500"></label>` : ''}
+    ${l.supports_color ? `<label class="ctl"><span>Color</span><input class="color" type="color"></label>` : ''}`;
+  el.querySelector('.name').textContent = l.name;
+  el.querySelector('.kind').textContent = l.kind;
+
+  const parts = {
+    el,
+    swatch: el.querySelector('.swatch'),
+    toggle: el.querySelector('input[type=checkbox]'),
+    bri: el.querySelector('.bri'),
+    warmth: el.querySelector('.warmth'),
+    color: el.querySelector('.color'),
+  };
+  parts.toggle.addEventListener('change', e => send(l.id, { on: e.target.checked }));
+
+  const slider = (input, field, map = Number) => {
+    if (!input) return;
+    const key = `${l.id}:${field}`;
+    input.addEventListener('pointerdown', () => dragging.add(key));
+    input.addEventListener('input', e => throttled(l.id, { [field]: map(e.target.value), ...(field === 'brightness' ? { on: true } : {}) }));
+    input.addEventListener('change', e => { dragging.delete(key); send(l.id, { [field]: map(e.target.value) }); });
+  };
+  slider(parts.bri, 'brightness');
+  slider(parts.warmth, 'color_temp');
+  slider(parts.color, 'color', String);
+  return parts;
+}
+
+function render(l) {
+  lights.set(l.id, l);
+  let p = els.get(l.id);
+  if (!p) { p = card(l); els.set(l.id, p); $list.appendChild(p.el); }
+  const s = l.state;
+  p.el.classList.toggle('offline', !s.online);
+  p.toggle.checked = s.on;
+  if (!dragging.has(`${l.id}:brightness`)) p.bri.value = s.brightness || 1;
+  if (p.warmth && s.color_temp && !dragging.has(`${l.id}:color_temp`)) p.warmth.value = s.color_temp;
+  if (p.color && s.color && !dragging.has(`${l.id}:color`)) p.color.value = s.color;
+  p.swatch.style.background = s.on ? (s.color || warmHex(s.color_temp)) : '#333';
+  p.swatch.style.opacity = s.on ? Math.max(.35, s.brightness / 255) : 1;
+}
+
+// Rough mired -> display color, just for the swatch.
+function warmHex(m) {
+  if (!m) return '#ffe2b0';
+  const t = (m - 153) / (500 - 153);
+  const lerp = (a, b) => Math.round(a + (b - a) * t);
+  return `rgb(${lerp(220,255)},${lerp(232,170)},${lerp(255,90)})`;
+}
+
+function connect() {
+  const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  ws.onopen = () => { connected = true; setStatus(); };
+  ws.onmessage = e => {
+    const msg = JSON.parse(e.data);
+    if (msg.type === 'all') msg.lights.forEach(render);
+    else if (msg.type === 'update') render(msg.light);
+  };
+  ws.onclose = () => { connected = false; setStatus(); setTimeout(connect, 1500); };
+}
+
+document.querySelectorAll('[data-all]').forEach(b =>
+  b.addEventListener('click', () => send(null, { on: b.dataset.all === 'on' })));
+
+connect();
+</script>
+</body>
+</html>
