@@ -1,4 +1,4 @@
-//! lightd: one API and web UI for Zigbee lights (via Zigbee2MQTT) and WLED controllers.
+//! hubby: one API and web UI for Zigbee lights (via Zigbee2MQTT) and WLED controllers.
 //!
 //!   GET  /api/lights            -> all lights with current state
 //!   POST /api/lights/{id}       -> {"on":true,"brightness":128,"color":"#ff8800","color_temp":370}
@@ -419,7 +419,7 @@ async fn main() -> anyhow::Result<()> {
     let cfg: Config = toml::from_str(&std::fs::read_to_string(&path).with_context(|| format!("reading {path}"))?)
         .with_context(|| format!("parsing {path}"))?;
 
-    let mut opts = MqttOptions::new("lightd", &cfg.mqtt.host, cfg.mqtt.port);
+    let mut opts = MqttOptions::new("hubby", &cfg.mqtt.host, cfg.mqtt.port);
     opts.set_keep_alive(Duration::from_secs(30));
     let (mqtt, eventloop) = AsyncClient::new(opts, 64);
 
@@ -445,7 +445,7 @@ async fn main() -> anyhow::Result<()> {
         .with_state(app);
 
     let listener = tokio::net::TcpListener::bind(&cfg.listen).await?;
-    println!("lightd listening on http://{}", cfg.listen);
+    println!("hubby listening on http://{}", cfg.listen);
     axum::serve(listener, router).await?;
     Ok(())
 }

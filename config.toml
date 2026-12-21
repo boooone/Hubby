@@ -1,4 +1,4 @@
-# lightd config — one list of lights, whatever radio they use.
+# hubby config — one list of lights, whatever radio they use.
 
 listen = "0.0.0.0:3000"
 

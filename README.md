@@ -1,4 +1,4 @@
-# lightd
+# hubby
 
 One web page and API for Hue bulbs (through Zigbee2MQTT) and WLED controllers.
 
@@ -10,14 +10,14 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 source ~/.cargo/env
 
 # 2. Build (first build takes a few minutes on a Pi)
-cd ~/lightd
+cd ~/hubby
 cargo build --release
 
 # 3. Edit config.toml: Zigbee2MQTT friendly names and WLED IPs
 nano config.toml
 
 # 4. Run
-./target/release/lightd config.toml
+./target/release/hubby config.toml
 ```
 
 Open `http://lightpi.local:3000` on your phone, then use "Add to Home Screen"
@@ -32,18 +32,18 @@ so it opens like an app.
 
 ## Run on boot
 
-`/etc/systemd/system/lightd.service` (change `jarod` to your username):
+`/etc/systemd/system/hubby.service` (change `jarod` to your username):
 
 ```ini
 [Unit]
-Description=lightd
+Description=hubby
 After=network-online.target docker.service
 Wants=network-online.target
 
 [Service]
 User=jarod
-WorkingDirectory=/home/jarod/lightd
-ExecStart=/home/jarod/lightd/target/release/lightd config.toml
+WorkingDirectory=/home/jarod/hubby
+ExecStart=/home/jarod/hubby/target/release/hubby config.toml
 Restart=always
 
 [Install]
@@ -52,8 +52,8 @@ WantedBy=multi-user.target
 
 ```bash
 sudo systemctl daemon-reload
-sudo systemctl enable --now lightd
-journalctl -u lightd -f      # logs
+sudo systemctl enable --now hubby
+journalctl -u hubby -f      # logs
 ```
 
 ## API
