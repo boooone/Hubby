@@ -3,8 +3,16 @@
 //!   GET  /api/lights            -> all lights with current state
 //!   POST /api/lights/{id}       -> {"on":true,"brightness":128,"color":"#ff8800","color_temp":370}
 //!   POST /api/all               -> same body, applied to every light
-//!   GET  /ws                    -> live state updates (JSON)
+//!   POST /api/control           -> {"lights":["lamp","lamp2"], ...same body} applied together
+//!   GET/PUT /api/layouts        -> saved UI layouts (pages of tiles)
+//!   GET  /api/scenes            -> saved scenes
+//!   POST /api/scenes            -> {"name":"Movie","lights":[...]} saves current state (same name overwrites)
+//!   POST /api/scenes/{id}/apply -> restore a scene
+//!   DELETE /api/scenes/{id}
+//!   GET  /ws                    -> live state, layout and scene updates (JSON)
 //!   GET  /                      -> web UI
+
+mod store;
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
@@ -19,19 +27,27 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{future::join_all, SinkExt, StreamExt};
 use rumqttc::{AsyncClient, Event, MqttOptions, Packet, QoS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tokio::sync::{broadcast, RwLock};
+use store::{Layout, Scene, Store};
+use tokio::sync::{broadcast, Mutex, RwLock};
 
 // ---------- config ----------
 
 #[derive(Deserialize)]
 struct Config {
     listen: String,
+    /// Where layouts and scenes are saved. Relative to the working directory.
+    #[serde(default = "default_data_file")]
+    data_file: String,
     mqtt: MqttConfig,
     lights: Vec<LightConfig>,
+}
+
+fn default_data_file() -> String {
+    "hubby-data.json".into()
 }
 
 #[derive(Deserialize)]
@@ -82,14 +98,49 @@ struct LightState {
     color: Option<String>, // "#rrggbb"
     #[serde(skip_serializing_if = "Option::is_none")]
     color_temp: Option<u16>, // mireds (153 cool .. 500 warm)
+    /// Zigbee only: "xy"/"hs" when showing a color, "color_temp" when white.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    color_mode: Option<String>,
 }
 
-#[derive(Deserialize, Default, Clone, Debug)]
-struct Command {
+#[derive(Serialize, Deserialize, Default, Clone, Debug, PartialEq)]
+pub(crate) struct Command {
+    #[serde(skip_serializing_if = "Option::is_none")]
     on: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     brightness: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     color: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     color_temp: Option<u16>,
+}
+
+#[derive(Deserialize)]
+struct MultiCommand {
+    lights: Vec<String>,
+    #[serde(flatten)]
+    cmd: Command,
+}
+
+#[derive(Deserialize)]
+struct NewScene {
+    name: String,
+    /// Lights to include; all lights if omitted.
+    lights: Option<Vec<String>>,
+}
+
+/// The command that would put a light back into `s`.
+fn restore_command(l: &LightConfig, s: &LightState) -> Command {
+    if !s.on {
+        return Command { on: Some(false), ..Default::default() };
+    }
+    let white = s.color_mode.as_deref() == Some("color_temp");
+    Command {
+        on: Some(true),
+        brightness: Some(s.brightness),
+        color: if l.color && !white { s.color.clone() } else { None },
+        color_temp: if l.color_temp && (white || !l.color) { s.color_temp } else { None },
+    }
 }
 
 #[derive(Serialize, Clone)]
@@ -109,6 +160,7 @@ struct App {
     base_topic: String,
     http: reqwest::Client,
     tx: broadcast::Sender<String>,
+    store: Mutex<Store>,
 }
 
 type Shared = Arc<App>;
@@ -151,6 +203,20 @@ impl App {
                 let _ = self.tx.send(msg.to_string());
             }
         }
+    }
+
+    /// Sends commands to several lights at once, so they change together.
+    async fn apply_many(&self, cmds: Vec<(LightConfig, Command)>) -> Result<(), String> {
+        let results = join_all(cmds.iter().map(|(l, c)| async move {
+            self.apply(l, c).await.map_err(|e| format!("{}: {e}", l.id))
+        }))
+        .await;
+        let errors: Vec<String> = results.into_iter().filter_map(Result::err).collect();
+        if errors.is_empty() { Ok(()) } else { Err(errors.join("\n")) }
+    }
+
+    fn notify(&self, kind: &str, data: Value) {
+        let _ = self.tx.send(json!({ "type": kind, kind: data }).to_string());
     }
 
     async fn apply(&self, l: &LightConfig, cmd: &Command) -> anyhow::Result<()> {
@@ -263,6 +329,9 @@ fn merge_z2m(s: &mut LightState, v: &Value) {
     if let Some(t) = v.get("color_temp").and_then(Value::as_u64) {
         s.color_temp = Some(t as u16);
     }
+    if let Some(m) = v.get("color_mode").and_then(Value::as_str) {
+        s.color_mode = Some(m.to_string());
+    }
     // Only trust the color when the bulb is actually in color mode.
     let in_xy = v.get("color_mode").and_then(Value::as_str).map_or(true, |m| m != "color_temp");
     if let (Some(c), true) = (v.get("color"), in_xy) {
@@ -335,6 +404,7 @@ fn parse_wled(v: &Value) -> LightState {
         brightness: v.get("bri").and_then(Value::as_u64).unwrap_or(0).min(255) as u8,
         color,
         color_temp: None,
+        color_mode: None,
     }
 }
 
@@ -367,18 +437,112 @@ async fn control(
     }
 }
 
+fn done(r: Result<(), String>) -> axum::response::Response {
+    match r {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, e).into_response(),
+    }
+}
+
 async fn control_all(State(app): State<Shared>, Json(cmd): Json<Command>) -> impl IntoResponse {
-    let mut errors = Vec::new();
-    for l in app.lights.clone() {
-        if let Err(e) = app.apply(&l, &cmd).await {
-            errors.push(format!("{}: {e}", l.id));
+    let cmds = app.lights.iter().map(|l| (l.clone(), cmd.clone())).collect();
+    done(app.apply_many(cmds).await)
+}
+
+async fn control_many(State(app): State<Shared>, Json(m): Json<MultiCommand>) -> impl IntoResponse {
+    let mut cmds = Vec::new();
+    for id in &m.lights {
+        match app.light(id) {
+            Some(l) => cmds.push((l.clone(), m.cmd.clone())),
+            None => return (StatusCode::NOT_FOUND, format!("no light '{id}'")).into_response(),
         }
     }
-    if errors.is_empty() {
-        StatusCode::NO_CONTENT.into_response()
-    } else {
-        (StatusCode::BAD_GATEWAY, errors.join("\n")).into_response()
+    done(app.apply_many(cmds).await)
+}
+
+// ---------- layouts & scenes ----------
+
+async fn get_layouts(State(app): State<Shared>) -> Json<Vec<Layout>> {
+    Json(app.store.lock().await.data.layouts.clone())
+}
+
+async fn put_layouts(State(app): State<Shared>, Json(layouts): Json<Vec<Layout>>) -> impl IntoResponse {
+    let mut store = app.store.lock().await;
+    store.data.layouts = layouts;
+    if let Err(e) = store.save() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, format!("saving: {e}")).into_response();
     }
+    app.notify("layouts", json!(store.data.layouts));
+    StatusCode::NO_CONTENT.into_response()
+}
+
+async fn get_scenes(State(app): State<Shared>) -> Json<Vec<Scene>> {
+    Json(app.store.lock().await.data.scenes.clone())
+}
+
+async fn save_scene(State(app): State<Shared>, Json(req): Json<NewScene>) -> impl IntoResponse {
+    let name = req.name.trim().to_string();
+    if name.is_empty() {
+        return (StatusCode::BAD_REQUEST, "scene needs a name".to_string()).into_response();
+    }
+    let wanted: Vec<&LightConfig> = match &req.lights {
+        Some(ids) => app.lights.iter().filter(|l| ids.contains(&l.id)).collect(),
+        None => app.lights.iter().collect(),
+    };
+    let states = app.states.read().await;
+    // Offline lights have no trustworthy state, so leave them out.
+    let captured = wanted
+        .into_iter()
+        .filter_map(|l| states.get(&l.id).filter(|s| s.online).map(|s| (l.id.clone(), restore_command(l, s))))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    drop(states);
+    if captured.is_empty() {
+        return (StatusCode::CONFLICT, "none of those lights are online".to_string()).into_response();
+    }
+
+    let mut store = app.store.lock().await;
+    let scene = match store.data.scenes.iter_mut().find(|s| s.name.eq_ignore_ascii_case(&name)) {
+        Some(existing) => {
+            existing.states = captured;
+            existing.clone()
+        }
+        None => {
+            let s = Scene { id: store::new_id(), name, states: captured };
+            store.data.scenes.push(s.clone());
+            s
+        }
+    };
+    if let Err(e) = store.save() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, format!("saving: {e}")).into_response();
+    }
+    app.notify("scenes", json!(store.data.scenes));
+    Json(scene).into_response()
+}
+
+async fn apply_scene(State(app): State<Shared>, Path(id): Path<String>) -> impl IntoResponse {
+    let Some(scene) = app.store.lock().await.data.scenes.iter().find(|s| s.id == id).cloned() else {
+        return (StatusCode::NOT_FOUND, format!("no scene '{id}'")).into_response();
+    };
+    let cmds = scene
+        .states
+        .iter()
+        .filter_map(|(lid, c)| app.light(lid).map(|l| (l.clone(), c.clone())))
+        .collect();
+    done(app.apply_many(cmds).await)
+}
+
+async fn delete_scene(State(app): State<Shared>, Path(id): Path<String>) -> impl IntoResponse {
+    let mut store = app.store.lock().await;
+    let before = store.data.scenes.len();
+    store.data.scenes.retain(|s| s.id != id);
+    if store.data.scenes.len() == before {
+        return (StatusCode::NOT_FOUND, format!("no scene '{id}'")).into_response();
+    }
+    if let Err(e) = store.save() {
+        return (StatusCode::INTERNAL_SERVER_ERROR, format!("saving: {e}")).into_response();
+    }
+    app.notify("scenes", json!(store.data.scenes));
+    StatusCode::NO_CONTENT.into_response()
 }
 
 async fn ws(State(app): State<Shared>, upgrade: WebSocketUpgrade) -> impl IntoResponse {
@@ -388,7 +552,17 @@ async fn ws(State(app): State<Shared>, upgrade: WebSocketUpgrade) -> impl IntoRe
 async fn ws_session(app: Shared, socket: WebSocket) {
     let (mut tx, mut rx) = socket.split();
     let mut updates = app.tx.subscribe();
-    let snapshot = json!({ "type": "all", "lights": app.all_views().await }).to_string();
+    let (layouts, scenes) = {
+        let s = app.store.lock().await;
+        (s.data.layouts.clone(), s.data.scenes.clone())
+    };
+    let snapshot = json!({
+        "type": "all",
+        "lights": app.all_views().await,
+        "layouts": layouts,
+        "scenes": scenes,
+    })
+    .to_string();
     if tx.send(Message::Text(snapshot.into())).await.is_err() {
         return;
     }
@@ -423,6 +597,7 @@ async fn main() -> anyhow::Result<()> {
     opts.set_keep_alive(Duration::from_secs(30));
     let (mqtt, eventloop) = AsyncClient::new(opts, 64);
 
+    let store = Store::open(&cfg.data_file).with_context(|| format!("reading {}", cfg.data_file))?;
     let (tx, _) = broadcast::channel(256);
     let app = Arc::new(App {
         lights: cfg.lights,
@@ -431,6 +606,7 @@ async fn main() -> anyhow::Result<()> {
         base_topic: cfg.mqtt.base_topic,
         http: reqwest::Client::builder().timeout(Duration::from_millis(1500)).build()?,
         tx,
+        store: Mutex::new(store),
     });
 
     tokio::spawn(run_mqtt(app.clone(), eventloop));
@@ -441,6 +617,11 @@ async fn main() -> anyhow::Result<()> {
         .route("/api/lights", get(list))
         .route("/api/lights/{id}", post(control))
         .route("/api/all", post(control_all))
+        .route("/api/control", post(control_many))
+        .route("/api/layouts", get(get_layouts).put(put_layouts))
+        .route("/api/scenes", get(get_scenes).post(save_scene))
+        .route("/api/scenes/{id}", axum::routing::delete(delete_scene))
+        .route("/api/scenes/{id}/apply", post(apply_scene))
         .route("/ws", get(ws))
         .with_state(app);
 
@@ -477,6 +658,24 @@ mod tests {
         merge_z2m(&mut s, &json!({"brightness":200}));
         assert!(s.on && s.online);
         assert_eq!((s.brightness, s.color_temp), (200, Some(370)));
+    }
+
+    #[test]
+    fn restore_commands_keep_the_active_mode() {
+        let cfg: Config = toml::from_str(include_str!("../config.toml")).unwrap();
+        let mut color_bulb = cfg.lights[0].clone();
+        color_bulb.color = true;
+        let white = LightState {
+            online: true, on: true, brightness: 100,
+            color: Some("#ff0000".into()), color_temp: Some(400), color_mode: Some("color_temp".into()),
+        };
+        let c = restore_command(&color_bulb, &white);
+        assert_eq!((c.color, c.color_temp), (None, Some(400)));
+        let red = LightState { color_mode: Some("xy".into()), ..white.clone() };
+        let c = restore_command(&color_bulb, &red);
+        assert_eq!((c.color.as_deref(), c.color_temp), (Some("#ff0000"), None));
+        let off = LightState { on: false, ..white };
+        assert_eq!(restore_command(&color_bulb, &off), Command { on: Some(false), ..Default::default() });
     }
 
     #[test]

@@ -5,27 +5,50 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="theme-color" content="#111214">
-<title>Lights</title>
+<title>Hubby</title>
 <style>
-  :root { --bg:#111214; --card:#1b1d21; --line:#2a2d33; --text:#eceef1; --dim:#8b9099; --on:#ffc56b; }
+  :root { --bg:#111214; --card:#1b1d21; --line:#2a2d33; --text:#eceef1; --dim:#8b9099; --on:#ffc56b; --bad:#ff7a7a; }
   * { box-sizing: border-box; }
   body { margin:0; background:var(--bg); color:var(--text); font:16px/1.4 system-ui, -apple-system, sans-serif;
-         padding: max(16px, env(safe-area-inset-top)) 16px 32px; }
-  header { display:flex; align-items:center; justify-content:space-between; max-width:640px; margin:0 auto 16px; }
-  h1 { font-size:22px; margin:0; }
+         padding: max(14px, env(safe-area-inset-top)) 16px 40px; }
+  .wrap { max-width:640px; margin:0 auto; }
+  header { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+  h1 { font-size:22px; margin:0; flex:1; }
   .status { font-size:13px; color:var(--dim); }
-  .status.bad { color:#ff7a7a; }
-  .all { display:flex; gap:8px; max-width:640px; margin:0 auto 16px; }
-  .all button { flex:1; padding:12px; border-radius:12px; border:1px solid var(--line); background:var(--card);
-                color:var(--text); font-size:15px; }
-  main { display:grid; gap:12px; max-width:640px; margin:0 auto; }
-  .light { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px 16px; }
-  .light.offline { opacity:.45; }
+  .status.bad { color:var(--bad); }
+  button { font:inherit; color:var(--text); background:var(--card); border:1px solid var(--line); border-radius:10px;
+           padding:8px 12px; cursor:pointer; }
+  button.primary { background:var(--on); color:#1a1408; border-color:var(--on); font-weight:600; }
+  button.danger { color:var(--bad); }
+  button.icon { padding:6px 9px; line-height:1; }
+  .editing #editBtn { background:var(--on); color:#1a1408; border-color:var(--on); }
+
+  .tabs { display:flex; gap:6px; overflow-x:auto; margin-bottom:12px; scrollbar-width:none; }
+  .tabs button { white-space:nowrap; border-radius:999px; }
+  .tabs button.active { background:#2c2f36; border-color:#4a4e57; }
+  .layout-tools { display:none; gap:6px; margin-bottom:12px; flex-wrap:wrap; }
+  .editing .layout-tools { display:flex; }
+
+  .section-label { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--dim); margin:4px 2px 8px; }
+  .scenes { display:flex; gap:8px; overflow-x:auto; margin-bottom:16px; padding-bottom:2px; scrollbar-width:none; }
+  .scene { display:flex; align-items:center; gap:6px; white-space:nowrap; border-radius:999px; }
+  .scene .x { display:none; color:var(--bad); font-weight:700; }
+  .editing .scene .x { display:inline; }
+  .scene.add { color:var(--dim); border-style:dashed; }
+
+  main { display:grid; gap:12px; }
+  .tile { background:var(--card); border:1px solid var(--line); border-radius:16px; padding:14px 16px; }
+  .tile.offline { opacity:.45; }
   .row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
   .name { font-weight:600; }
-  .kind { font-size:12px; color:var(--dim); margin-left:6px; }
+  .sub { font-size:12px; color:var(--dim); }
   .swatch { width:14px; height:14px; border-radius:50%; display:inline-block; vertical-align:-2px; margin-right:8px;
-            background:#333; box-shadow:0 0 0 1px var(--line); }
+            background:#333; box-shadow:0 0 0 1px var(--line); flex:none; }
+  .tile-tools { display:none; gap:6px; margin-top:12px; }
+  .editing .tile-tools { display:flex; }
+  .add-tile { display:none; border-style:dashed; color:var(--dim); padding:14px; border-radius:16px; }
+  .editing .add-tile { display:block; }
+
   .toggle { position:relative; width:52px; height:30px; flex:none; }
   .toggle input { opacity:0; width:0; height:0; }
   .toggle span { position:absolute; inset:0; background:#3a3d44; border-radius:30px; transition:.15s; }
@@ -34,110 +57,282 @@
   .toggle input:checked + span { background:var(--on); }
   .toggle input:checked + span::before { transform:translateX(22px); }
   label.ctl { display:flex; align-items:center; gap:10px; margin-top:12px; font-size:13px; color:var(--dim); }
-  label.ctl span { width:46px; }
+  label.ctl span { width:50px; }
   input[type=range] { flex:1; accent-color:var(--on); height:28px; }
   input.warmth { accent-color:#ffb347; }
   input[type=color] { width:44px; height:30px; border:none; background:none; padding:0; }
+
+  dialog { background:var(--card); color:var(--text); border:1px solid var(--line); border-radius:16px; padding:18px;
+           width:min(92vw, 420px); }
+  dialog::backdrop { background:rgba(0,0,0,.6); }
+  dialog h2 { margin:0 0 12px; font-size:18px; }
+  dialog input[type=text] { width:100%; font:inherit; padding:10px; border-radius:10px; border:1px solid var(--line);
+                            background:#121316; color:var(--text); }
+  fieldset { border:1px solid var(--line); border-radius:12px; margin:12px 0 0; padding:8px 12px 10px; }
+  legend { font-size:12px; color:var(--dim); padding:0 4px; }
+  .check { display:flex; align-items:center; gap:10px; padding:6px 0; }
+  .check input { width:18px; height:18px; accent-color:var(--on); }
+  .check.disabled { opacity:.4; }
+  .hint { font-size:12px; color:var(--dim); margin-top:6px; }
+  .actions { display:flex; justify-content:flex-end; gap:8px; margin-top:16px; }
 </style>
 </head>
 <body>
-<header>
-  <h1>Lights</h1>
-  <div id="status" class="status">connecting…</div>
-</header>
-<div class="all">
-  <button data-all="on">All on</button>
-  <button data-all="off">All off</button>
+<div class="wrap" id="app">
+  <header>
+    <h1>Hubby</h1>
+    <span id="status" class="status">connecting…</span>
+    <button id="editBtn" class="icon" title="Edit layouts">Edit</button>
+  </header>
+
+  <nav class="tabs" id="tabs"></nav>
+  <div class="layout-tools">
+    <button id="newLayout">New layout</button>
+    <button id="renameLayout">Rename</button>
+    <button id="deleteLayout" class="danger">Delete layout</button>
+  </div>
+
+  <div class="section-label">Scenes</div>
+  <div class="scenes" id="scenes"></div>
+
+  <main id="tiles"></main>
+  <button class="add-tile" id="addTile" style="width:100%;margin-top:12px">+ Add tile</button>
 </div>
-<main id="lights"></main>
+
+<dialog id="tileDialog">
+  <form method="dialog">
+    <h2 id="tileDialogTitle">Tile</h2>
+    <input type="text" id="tileName" placeholder="Name, e.g. Hue bulbs" required>
+    <fieldset id="tileLights"><legend>Lights (pick one or more)</legend></fieldset>
+    <fieldset id="tileControls"><legend>Controls</legend></fieldset>
+    <div class="hint">Controls show only when every light in the tile supports them.</div>
+    <div class="actions">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button value="save" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="sceneDialog">
+  <form method="dialog">
+    <h2>Save scene</h2>
+    <input type="text" id="sceneName" placeholder="Name, e.g. Movie night" list="sceneNames" required>
+    <datalist id="sceneNames"></datalist>
+    <div class="hint">Saves how the checked lights look right now. Using an existing name replaces that scene.</div>
+    <fieldset id="sceneLights"><legend>Include</legend></fieldset>
+    <div class="actions">
+      <button value="cancel" formnovalidate>Cancel</button>
+      <button value="save" class="primary">Save</button>
+    </div>
+  </form>
+</dialog>
 
 <script>
-const lights = new Map();            // id -> view from server
-const els = new Map();               // id -> card elements
-const dragging = new Set();          // "id:field" currently being moved by the user
-const $list = document.getElementById('lights');
-const $status = document.getElementById('status');
+const CONTROLS = [
+  ['power', 'On/off'],
+  ['brightness', 'Brightness'],
+  ['color_temp', 'Warmth'],
+  ['color', 'Color'],
+];
 
-function send(id, cmd) {
-  const url = id ? `/api/lights/${encodeURIComponent(id)}` : '/api/all';
-  return fetch(url, { method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(cmd) })
-    .then(r => { if (!r.ok) r.text().then(t => flash(t || r.statusText)); })
-    .catch(e => flash(e.message));
+const lights = new Map();     // id -> light view from the server (in config order)
+let layouts = [];
+let scenes = [];
+let currentLayout = load('hubby.layout');
+let editing = false;
+const tileEls = new Map();    // tile id -> elements
+const dragging = new Set();   // "tileId:field" while a slider is held
+
+const $ = id => document.getElementById(id);
+function load(k) { try { return localStorage.getItem(k); } catch { return null; } }
+function store(k, v) { try { localStorage.setItem(k, v); } catch {} }
+function newId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
+
+// ---------- server calls ----------
+
+async function api(method, url, body) {
+  try {
+    const r = await fetch(url, {
+      method, headers: body ? { 'Content-Type': 'application/json' } : {},
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    if (!r.ok) { flash(await r.text() || r.statusText); return null; }
+    return r.status === 204 ? true : r.json();
+  } catch (e) { flash(e.message); return null; }
 }
 
-// Limit slider traffic to ~10 messages/sec per light, always sending the final value.
-const pending = new Map();
-function throttled(id, cmd) {
-  const p = pending.get(id);
-  if (p) { Object.assign(p.cmd, cmd); return; }
-  const entry = { cmd: { ...cmd } };
-  pending.set(id, entry);
-  send(id, entry.cmd);
-  setTimeout(() => { pending.delete(id); }, 100);
+function control(ids, cmd) { return api('POST', '/api/control', { lights: ids, ...cmd }); }
+
+// ~10 messages/sec per tile while dragging; the final value is always sent on release.
+const throttles = new Map();
+function throttled(tileId, ids, cmd) {
+  const t = throttles.get(tileId);
+  if (t) { Object.assign(t, cmd); return; }
+  throttles.set(tileId, {});
+  control(ids, cmd);
+  setTimeout(() => {
+    const queued = throttles.get(tileId);
+    throttles.delete(tileId);
+    if (queued && Object.keys(queued).length) throttled(tileId, ids, queued);
+  }, 100);
 }
 
-function flash(msg) {
-  $status.textContent = msg; $status.classList.add('bad');
-  setTimeout(() => setStatus(), 3000);
-}
+function saveLayouts() { return api('PUT', '/api/layouts', layouts); }
+
 let connected = false;
-function setStatus() {
-  $status.textContent = connected ? 'live' : 'reconnecting…';
-  $status.classList.toggle('bad', !connected);
+function setStatus(msg, bad = false) {
+  $('status').textContent = msg ?? (connected ? 'live' : 'reconnecting…');
+  $('status').classList.toggle('bad', bad || !connected);
+}
+function flash(msg, bad = true) { setStatus(msg, bad); clearTimeout(flash.t); flash.t = setTimeout(() => setStatus(), 3000); }
+
+// ---------- capabilities ----------
+
+function members(tile) { return tile.lights.map(id => lights.get(id)).filter(Boolean); }
+
+/// Controls every light in the list supports.
+function commonControls(ls) {
+  if (!ls.length) return [];
+  return CONTROLS.map(c => c[0]).filter(c =>
+    c === 'power' || c === 'brightness' ||
+    (c === 'color_temp' && ls.every(l => l.supports_color_temp)) ||
+    (c === 'color' && ls.every(l => l.supports_color)));
 }
 
-function card(l) {
+// ---------- layouts ----------
+
+function defaultLayouts() {
+  const all = [...lights.values()];
+  const tiles = all.map(l => ({ id: newId(), name: l.name, lights: [l.id], controls: commonControls([l]) }));
+  if (all.length > 1)
+    tiles.unshift({ id: newId(), name: 'Everything', lights: all.map(l => l.id), controls: ['power', 'brightness'] });
+  return [{ id: newId(), name: 'Home', tiles }];
+}
+
+function layout() {
+  return layouts.find(l => l.id === currentLayout) || layouts[0];
+}
+
+function renderTabs() {
+  const tabs = $('tabs');
+  tabs.innerHTML = '';
+  const cur = layout();
+  for (const l of layouts) {
+    const b = document.createElement('button');
+    b.textContent = l.name;
+    b.classList.toggle('active', l === cur);
+    b.onclick = () => { currentLayout = l.id; store('hubby.layout', l.id); renderAll(); };
+    tabs.appendChild(b);
+  }
+  tabs.style.display = layouts.length > 1 || editing ? 'flex' : 'none';
+}
+
+// ---------- tiles ----------
+
+function renderTiles() {
+  const box = $('tiles');
+  box.innerHTML = '';
+  tileEls.clear();
+  const cur = layout();
+  if (!cur) return;
+  cur.tiles.forEach((tile, i) => box.appendChild(buildTile(tile, i, cur.tiles.length)));
+  updateTiles();
+}
+
+function buildTile(tile, index, count) {
+  const ls = members(tile);
+  const allowed = commonControls(ls);
+  const shown = tile.controls.filter(c => allowed.includes(c));
   const el = document.createElement('section');
-  el.className = 'light';
+  el.className = 'tile';
   el.innerHTML = `
     <div class="row">
-      <div><i class="swatch"></i><span class="name"></span><span class="kind"></span></div>
-      <label class="toggle"><input type="checkbox"><span></span></label>
+      <div class="row" style="justify-content:flex-start;gap:0;min-width:0">
+        <i class="swatch"></i>
+        <div style="min-width:0"><div class="name"></div><div class="sub"></div></div>
+      </div>
+      ${shown.includes('power') ? '<label class="toggle"><input type="checkbox"><span></span></label>' : ''}
     </div>
-    <label class="ctl"><span>Bright</span><input class="bri" type="range" min="1" max="255"></label>
-    ${l.supports_color_temp ? `<label class="ctl"><span>Warmth</span><input class="warmth" type="range" min="153" max="500"></label>` : ''}
-    ${l.supports_color ? `<label class="ctl"><span>Color</span><input class="color" type="color"></label>` : ''}`;
-  el.querySelector('.name').textContent = l.name;
-  el.querySelector('.kind').textContent = l.kind;
+    ${shown.includes('brightness') ? '<label class="ctl"><span>Bright</span><input class="bri" type="range" min="1" max="255"></label>' : ''}
+    ${shown.includes('color_temp') ? '<label class="ctl"><span>Warmth</span><input class="warmth" type="range" min="153" max="500"></label>' : ''}
+    ${shown.includes('color') ? '<label class="ctl"><span>Color</span><input class="color" type="color"></label>' : ''}
+    <div class="tile-tools">
+      <button class="icon up" title="Move up" ${index === 0 ? 'disabled' : ''}>↑</button>
+      <button class="icon down" title="Move down" ${index === count - 1 ? 'disabled' : ''}>↓</button>
+      <button class="edit">Edit</button>
+      <button class="remove danger">Remove</button>
+    </div>`;
+  el.querySelector('.name').textContent = tile.name;
 
-  const parts = {
-    el,
+  const ids = ls.map(l => l.id);
+  const p = {
+    el, tile, ids,
     swatch: el.querySelector('.swatch'),
+    sub: el.querySelector('.sub'),
     toggle: el.querySelector('input[type=checkbox]'),
     bri: el.querySelector('.bri'),
     warmth: el.querySelector('.warmth'),
     color: el.querySelector('.color'),
   };
-  parts.toggle.addEventListener('change', e => send(l.id, { on: e.target.checked }));
+  if (p.toggle) p.toggle.addEventListener('change', e => control(ids, { on: e.target.checked }));
 
-  const slider = (input, field, map = Number) => {
+  const slider = (input, field, map, extra = {}) => {
     if (!input) return;
-    const key = `${l.id}:${field}`;
+    const key = `${tile.id}:${field}`;
     input.addEventListener('pointerdown', () => dragging.add(key));
-    input.addEventListener('input', e => throttled(l.id, { [field]: map(e.target.value), ...(field === 'brightness' ? { on: true } : {}) }));
-    input.addEventListener('change', e => { dragging.delete(key); send(l.id, { [field]: map(e.target.value) }); });
+    input.addEventListener('input', e => throttled(tile.id, ids, { [field]: map(e.target.value), ...extra }));
+    input.addEventListener('change', e => { dragging.delete(key); control(ids, { [field]: map(e.target.value), ...extra }); });
   };
-  slider(parts.bri, 'brightness');
-  slider(parts.warmth, 'color_temp');
-  slider(parts.color, 'color', String);
-  return parts;
+  slider(p.bri, 'brightness', Number, { on: true });
+  slider(p.warmth, 'color_temp', Number, { on: true });
+  slider(p.color, 'color', String, { on: true });
+
+  el.querySelector('.up').onclick = () => moveTile(index, -1);
+  el.querySelector('.down').onclick = () => moveTile(index, 1);
+  el.querySelector('.edit').onclick = () => openTileDialog(tile);
+  el.querySelector('.remove').onclick = () => {
+    if (!confirm(`Remove "${tile.name}" from this layout?`)) return;
+    layout().tiles.splice(index, 1);
+    saveLayouts(); renderAll();
+  };
+  tileEls.set(tile.id, p);
+  return el;
 }
 
-function render(l) {
-  lights.set(l.id, l);
-  let p = els.get(l.id);
-  if (!p) { p = card(l); els.set(l.id, p); $list.appendChild(p.el); }
-  const s = l.state;
-  p.el.classList.toggle('offline', !s.online);
-  p.toggle.checked = s.on;
-  if (!dragging.has(`${l.id}:brightness`)) p.bri.value = s.brightness || 1;
-  if (p.warmth && s.color_temp && !dragging.has(`${l.id}:color_temp`)) p.warmth.value = s.color_temp;
-  if (p.color && s.color && !dragging.has(`${l.id}:color`)) p.color.value = s.color;
-  p.swatch.style.background = s.on ? (s.color || warmHex(s.color_temp)) : '#333';
-  p.swatch.style.opacity = s.on ? Math.max(.35, s.brightness / 255) : 1;
+function moveTile(i, d) {
+  const t = layout().tiles;
+  [t[i], t[i + d]] = [t[i + d], t[i]];
+  saveLayouts(); renderAll();
 }
 
-// Rough mired -> display color, just for the swatch.
+/// Refresh tile values from the latest light states, without rebuilding.
+function updateTiles() {
+  for (const p of tileEls.values()) {
+    const ls = members(p.tile);
+    const online = ls.filter(l => l.state.online);
+    const on = online.filter(l => l.state.on);
+    const pool = on.length ? on : online;
+    const avg = pool.length ? Math.round(pool.reduce((s, l) => s + l.state.brightness, 0) / pool.length) : 0;
+    const temp = pool.find(l => l.state.color_temp)?.state.color_temp;
+    const color = pool.find(l => l.state.color && l.state.color_mode !== 'color_temp')?.state.color;
+
+    p.el.classList.toggle('offline', !online.length);
+    let sub = ls.length === 1 ? ls[0].kind : `${ls.length} lights`;
+    if (ls.length > 1 && on.length && on.length < ls.length) sub += ` · ${on.length} on`;
+    if (online.length < ls.length) sub += ls.length === 1 ? ' · offline' : ` · ${ls.length - online.length} offline`;
+    if (!ls.length) sub = 'no lights — edit this tile';
+    p.sub.textContent = sub;
+
+    if (p.toggle) p.toggle.checked = on.length > 0;
+    const held = f => dragging.has(`${p.tile.id}:${f}`);
+    if (p.bri && !held('brightness')) p.bri.value = avg || 1;
+    if (p.warmth && temp && !held('color_temp')) p.warmth.value = temp;
+    if (p.color && color && !held('color')) p.color.value = color;
+    p.swatch.style.background = on.length ? (color || warmHex(temp)) : '#333';
+    p.swatch.style.opacity = on.length ? Math.max(.35, avg / 255) : 1;
+  }
+}
+
 function warmHex(m) {
   if (!m) return '#ffe2b0';
   const t = (m - 153) / (500 - 153);
@@ -145,20 +340,163 @@ function warmHex(m) {
   return `rgb(${lerp(220,255)},${lerp(232,170)},${lerp(255,90)})`;
 }
 
+// ---------- tile dialog ----------
+
+function checkList(box, items, checked) {
+  box.querySelectorAll('.check').forEach(n => n.remove());
+  for (const [value, label] of items) {
+    const row = document.createElement('label');
+    row.className = 'check';
+    row.innerHTML = '<input type="checkbox"><span></span>';
+    row.querySelector('input').value = value;
+    row.querySelector('input').checked = checked.includes(value);
+    row.querySelector('span').textContent = label;
+    box.appendChild(row);
+  }
+}
+const checkedValues = box => [...box.querySelectorAll('input:checked')].map(i => i.value);
+
+function openTileDialog(tile) {
+  const dlg = $('tileDialog');
+  $('tileDialogTitle').textContent = tile ? 'Edit tile' : 'Add tile';
+  $('tileName').value = tile?.name || '';
+  checkList($('tileLights'), [...lights.values()].map(l => [l.id, `${l.name}  (${l.kind})`]), tile?.lights || []);
+
+  let wanted = tile ? [...tile.controls] : null;   // null: default to everything available
+  const refresh = () => {
+    const allowed = commonControls(checkedValues($('tileLights')).map(id => lights.get(id)));
+    const keep = wanted ?? allowed;
+    checkList($('tileControls'), CONTROLS, keep.filter(c => allowed.includes(c)));
+    $('tileControls').querySelectorAll('.check').forEach(row => {
+      const input = row.querySelector('input');
+      const ok = allowed.includes(input.value);
+      input.disabled = !ok;
+      row.classList.toggle('disabled', !ok);
+      input.onchange = () => { wanted = checkedValues($('tileControls')); };
+    });
+  };
+  $('tileLights').onchange = refresh;
+  refresh();
+
+  dlg.onclose = () => {
+    if (dlg.returnValue !== 'save') return;
+    const ids = checkedValues($('tileLights'));
+    if (!ids.length) { flash('Pick at least one light'); return; }
+    const data = { name: $('tileName').value.trim() || 'Untitled', lights: ids, controls: checkedValues($('tileControls')) };
+    if (tile) Object.assign(tile, data);
+    else layout().tiles.push({ id: newId(), ...data });
+    saveLayouts(); renderAll();
+  };
+  dlg.returnValue = '';
+  dlg.showModal();
+}
+
+// ---------- scenes ----------
+
+function renderScenes() {
+  const box = $('scenes');
+  box.innerHTML = '';
+  for (const s of scenes) {
+    const b = document.createElement('button');
+    b.className = 'scene';
+    b.innerHTML = '<span></span><span class="x" title="Delete">×</span>';
+    b.firstChild.textContent = s.name;
+    b.onclick = async e => {
+      if (e.target.classList.contains('x')) {
+        if (confirm(`Delete scene "${s.name}"?`)) api('DELETE', `/api/scenes/${encodeURIComponent(s.id)}`);
+        return;
+      }
+      if (await api('POST', `/api/scenes/${encodeURIComponent(s.id)}/apply`)) flash(s.name, false);
+    };
+    box.appendChild(b);
+  }
+  const add = document.createElement('button');
+  add.className = 'scene add';
+  add.textContent = '+ Save scene';
+  add.onclick = openSceneDialog;
+  box.appendChild(add);
+}
+
+function openSceneDialog() {
+  const dlg = $('sceneDialog');
+  $('sceneName').value = '';
+  $('sceneNames').innerHTML = '';
+  for (const s of scenes) { const o = document.createElement('option'); o.value = s.name; $('sceneNames').appendChild(o); }
+  // Default to the lights on the current layout.
+  const onPage = new Set((layout()?.tiles || []).flatMap(t => t.lights));
+  const all = [...lights.values()];
+  checkList($('sceneLights'), all.map(l => [l.id, l.name + (l.state.online ? '' : '  (offline, skipped)')]),
+            all.filter(l => onPage.size === 0 || onPage.has(l.id)).map(l => l.id));
+  dlg.onclose = async () => {
+    if (dlg.returnValue !== 'save') return;
+    const ids = checkedValues($('sceneLights'));
+    if (!ids.length) { flash('Pick at least one light'); return; }
+    const s = await api('POST', '/api/scenes', { name: $('sceneName').value, lights: ids });
+    if (s) flash(`Saved "${s.name}"`, false);
+  };
+  dlg.returnValue = '';
+  dlg.showModal();
+}
+
+// ---------- edit mode & layout tools ----------
+
+$('editBtn').onclick = () => {
+  editing = !editing;
+  $('app').classList.toggle('editing', editing);
+  $('editBtn').textContent = editing ? 'Done' : 'Edit';
+  renderTabs();
+};
+$('addTile').onclick = () => openTileDialog(null);
+$('newLayout').onclick = () => {
+  const name = prompt('Layout name');
+  if (!name?.trim()) return;
+  const l = { id: newId(), name: name.trim(), tiles: [] };
+  layouts.push(l); currentLayout = l.id; store('hubby.layout', l.id);
+  saveLayouts(); renderAll();
+};
+$('renameLayout').onclick = () => {
+  const l = layout(); if (!l) return;
+  const name = prompt('Rename layout', l.name);
+  if (!name?.trim()) return;
+  l.name = name.trim(); saveLayouts(); renderAll();
+};
+$('deleteLayout').onclick = () => {
+  const l = layout(); if (!l) return;
+  if (layouts.length === 1) { flash('Keep at least one layout'); return; }
+  if (!confirm(`Delete layout "${l.name}"?`)) return;
+  layouts = layouts.filter(x => x !== l);
+  saveLayouts(); renderAll();
+};
+
+function renderAll() { renderTabs(); renderScenes(); renderTiles(); }
+
+// ---------- live connection ----------
+
 function connect() {
   const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
   ws.onopen = () => { connected = true; setStatus(); };
   ws.onmessage = e => {
     const msg = JSON.parse(e.data);
-    if (msg.type === 'all') msg.lights.forEach(render);
-    else if (msg.type === 'update') render(msg.light);
+    if (msg.type === 'all') {
+      lights.clear();
+      msg.lights.forEach(l => lights.set(l.id, l));
+      scenes = msg.scenes || [];
+      layouts = msg.layouts || [];
+      if (!layouts.length) { layouts = defaultLayouts(); saveLayouts(); }
+      renderAll();
+    } else if (msg.type === 'update') {
+      lights.set(msg.light.id, msg.light);
+      updateTiles();
+    } else if (msg.type === 'layouts') {
+      layouts = msg.layouts;
+      if (!document.querySelector('dialog[open]')) renderAll();
+    } else if (msg.type === 'scenes') {
+      scenes = msg.scenes;
+      renderScenes();
+    }
   };
   ws.onclose = () => { connected = false; setStatus(); setTimeout(connect, 1500); };
 }
-
-document.querySelectorAll('[data-all]').forEach(b =>
-  b.addEventListener('click', () => send(null, { on: b.dataset.all === 'on' })));
-
 connect();
 </script>
 </body>
